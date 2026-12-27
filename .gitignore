@@ -1,0 +1,27 @@
+# Executables
+/main
+/main.exe
+/rbtree
+/rbtree.exe
+
+# Object files
+*.o
+*.obj
+
+# Debugging symbols
+*.dSYM/
+*.pdb
+
+# Build directories
+build/
+cmake-build-*/
+
+# IDE and language server
+.idea/
+.cache/
+
+# macOS
+.DS_Store
+
+# Windows
+Thumbs.db
