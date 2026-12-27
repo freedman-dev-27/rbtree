@@ -294,6 +294,42 @@ static void destroy(rb_tree *tree) {
     tree->size = 0;
 }
 
+static int is_black(const rb_tree_node *node) {
+    return node == NULL || node->color == RB_BLACK;
+}
+
+static void rebalance_after_deletion(
+    rb_tree *tree,
+    rb_tree_node *node,
+    rb_tree_node *parent
+) {
+    if (node != NULL && node->color == RB_RED) {
+        node->color = RB_BLACK;
+        return;
+    }
+
+    if (parent == NULL) {
+        return;
+    }
+
+    const int node_is_right = parent->right == node;
+
+    rb_tree_node* sibiling = node_is_right 
+                            ? parent->left 
+                            : parent->right;
+    
+    assert(sibiling != NULL);
+
+    if (sibiling->color == RB_BLACK) {
+
+        if (is_black(sibiling->left) && is_black(sibiling->right)) {
+            sibiling->color = RB_RED;
+            rebalance_after_deletion(tree, parent, parent->parent);    
+        }
+    }
+
+}
+
 static void delete(rb_tree *tree, const int value) {
     if (tree == NULL) {
         return;
@@ -326,6 +362,11 @@ static void delete(rb_tree *tree, const int value) {
     if (child != NULL) {
         child->parent = deletion->parent;
     }
+
+    if(deletion->color == RB_BLACK) {
+        rebalance_after_deletion(tree, child, deletion->parent);
+    }
+
     free(deletion);
     tree->size--;
 }
@@ -447,7 +488,29 @@ static int rb_tree_is_valid(const rb_tree *tree) {
         count_nodes(tree->root) == tree->size;
 }
 
+static void test_red_replacement(void) {
+    rb_tree tree = {0};
+
+    insert(&tree, 10);
+    insert(&tree, 5);
+    insert(&tree, 15);
+    insert(&tree, 3);
+
+    assert(rb_tree_is_valid(&tree));
+
+    delete(&tree, 5);
+
+    assert(tree.size == 3);
+    assert(search(tree.root, 5) == NULL);
+    assert(tree.root->left->value == 3);
+    assert(tree.root->left->color == RB_BLACK);
+    assert(rb_tree_is_valid(&tree));
+
+    destroy(&tree);
+}
+
 int main(const int argc, char **argv) {
+    test_red_replacement();
 
     const int values[] = {12, 10, 15, 8, 11, 13, 17, 7, 6, 10};
     const size_t count = argc > 1
