@@ -134,7 +134,10 @@ if (result != RB_VALID) {
 }
 ```
 
-The validator checks the comparator, root color, parent links, node colors, red parent-child pairs, strict key ordering, equal black heights, and the stored size. It traverses the tree, so validating after every update adds linear work to that update.
+The validator checks the comparator, root color, parent links,
+red parent-child pairs, strict key ordering, equal black heights,
+and the stored size. It traverses the tree, so validating after
+every update adds linear work to that update.
 
 ## Tests and implementation
 
@@ -143,3 +146,41 @@ The [integer test suite](tests/test_rb_tree.c) uses only the public API. It exer
 The randomized test uses a fixed seed. After each of 100,000 operations it checks the tree against an independent array of expected keys, including the addresses of surviving objects. A failure at a given step can be reproduced by rerunning the test.
 
 For the balancing algorithms, see [`src/rb_tree.c`](src/rb_tree.c). The [deletion diagrams](diagrams/deletion.excalidraw) illustrate how rotations and recoloring restore equal black heights.
+
+## Memory layout and pointer tagging
+
+The implementation stores the parent pointer and node color in
+a single `uintptr_t` field using pointer tagging.
+
+The least significant bit encodes the node color.
+
+- `0` — Red
+- `1` — Black
+
+The remaining bits preserve the parent address. Internal helper
+functions handle encoding and decoding transparently.
+
+### Memory footprint
+
+Measured on Apple Silicon (ARM64) using Clang.
+
+| Implementation | Node size |
+| --- | ---: |
+| Original implementation | 48 bytes |
+| Without the unused next pointer | 40 bytes |
+| With pointer tagging | 32 bytes |
+
+These changes reduce node storage by approximately 33.3%,
+excluding allocator overhead.
+
+### Portability
+
+The implementation requires `uintptr_t` and assumes that
+node pointers have a zero least significant bit when converted
+to integers, including the representation used for a NULL parent.
+
+Compile-time assertions enforce the minimum node alignment
+and the numeric representation of node colors.
+
+Pointer tagging relies on platform-specific pointer representation
+and is not universally portable across all C17 implementations.

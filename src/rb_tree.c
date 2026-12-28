@@ -1,6 +1,7 @@
 #include "rb_tree.h"
 
 #include <assert.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -13,31 +14,34 @@
     } while (0)
 
 typedef enum {
-    RB_RED,
-    RB_BLACK
+    RB_RED = 0,
+    RB_BLACK = 1
 } rb_color;
 
 typedef struct rb_tree_node rb_tree_node;
 
 struct rb_tree_node {
-    rb_color        color;
+    uintptr_t       parent_color;
     rb_tree_node    *left,
-                    *right,
-                    *parent,
-                    *next;
+                    *right;
     void*           value;
 };
+
+_Static_assert(
+    _Alignof(rb_tree_node) >= 2,
+    "Pointer tagging requires at least 2-byte alignment"
+);
+
+_Static_assert(
+    RB_RED == 0 && RB_BLACK == 1,
+    "Pointer tagging requires RED = 0 and BLACK = 1"
+);
 
 struct rb_tree{
     rb_tree_node    *root;
     size_t          size;
     rb_compare_fn   comparator;
 };
-
-typedef struct {
-    rb_tree_node    *head,
-                    *tail;
-} in_order_list;
 
 static void *xmalloc(const size_t size) {
     void *ptr = malloc(size);
@@ -54,10 +58,9 @@ static rb_tree_node *create_node(rb_tree_node *parent, const rb_color color, voi
     rb_tree_node *node = xmalloc(sizeof(rb_tree_node));
 
     *node = (rb_tree_node){
-        .color = color,
+        .parent_color = (uintptr_t)parent | color,
         .left = NULL,
         .right = NULL,
-        .parent = parent,
         .value = value
     };
 
@@ -73,6 +76,22 @@ static void destroy_node(rb_tree_node *node) {
     destroy_node(node->right);
 
     free(node);
+}
+
+static rb_color get_color(const rb_tree_node *node) {
+    return (rb_color)node->parent_color & 1;
+}
+
+static rb_tree_node *get_parent(const rb_tree_node *node) {
+    return (rb_tree_node *)(node->parent_color & ~(uintptr_t)1);
+}
+
+static void set_color(rb_tree_node *node, rb_color color) {
+    node->parent_color = (node->parent_color & ~(uintptr_t)1) | color;
+}
+
+static void set_parent(rb_tree_node *node, rb_tree_node *parent) {
+    node->parent_color = (uintptr_t)parent | get_color(node);
 }
 
 static rb_tree_node *minimum(rb_tree_node *node) {
@@ -121,20 +140,22 @@ static void rotate_left(rb_tree *tree, rb_tree_node *node) {
     node->right = node->right->left;
 
     if (node->right != NULL) {
-        node->right->parent = node;
+        set_parent(node->right, node);
     }
 
-    if (node->parent == NULL) {
+    rb_tree_node *parent = get_parent(node);
+
+    if (parent == NULL) {
         tree->root = new_root;
-    } else if (node->parent->left == node) {
-        node->parent->left = new_root;
+    } else if (parent->left == node) {
+        parent->left = new_root;
     } else {
-        node->parent->right = new_root;
+        parent->right = new_root;
     }
 
-    new_root->parent = node->parent;
+    set_parent(new_root, parent);
     new_root->left = node;
-    node->parent = new_root;
+    set_parent(node, new_root);
 }
 
 static void rotate_right(rb_tree *tree, rb_tree_node *node) {
@@ -146,20 +167,22 @@ static void rotate_right(rb_tree *tree, rb_tree_node *node) {
     node->left = node->left->right;
 
     if (node->left != NULL) {
-        node->left->parent = node;
+        set_parent(node->left, node);
     }
 
-    if (node->parent == NULL) {
+    rb_tree_node *parent = get_parent(node);
+
+    if (parent == NULL) {
         tree->root = new_root;
-    } else if (node->parent->right == node) {
-        node->parent->right = new_root;
+    } else if (parent->right == node) {
+        parent->right = new_root;
     } else {
-        node->parent->left = new_root;
+        parent->left = new_root;
     }
 
-    new_root->parent = node->parent;
+    set_parent(new_root, parent);
     new_root->right = node;
-    node->parent = new_root;
+    set_parent(node, new_root);
 }
 
 static rb_tree_node *insert_node(rb_tree_node *node, void *value, rb_compare_fn comparator) {
@@ -184,18 +207,27 @@ static rb_tree_node *insert_node(rb_tree_node *node, void *value, rb_compare_fn 
     return NULL;
 }
 
+static int is_black(const rb_tree_node *node) {
+    return node == NULL || get_color(node) == RB_BLACK;
+}
+
+static int is_red(const rb_tree_node *node) {
+    return !is_black(node);
+}
+
 static void rebalance_after_insertion(rb_tree *tree, rb_tree_node *node) {
-    if (node->parent == NULL) {
-        node->color = RB_BLACK;
+    rb_tree_node *parent = get_parent(node);
+
+    if (parent == NULL) {
+        set_color(node, RB_BLACK);
         return;
     }
 
-    if (node->parent->color == RB_BLACK) {
+    if (is_black(parent)) {
         return;
     }
 
-    rb_tree_node* parent = node->parent;
-    rb_tree_node* grandparent = parent->parent;
+    rb_tree_node* grandparent = get_parent(parent);
 
     assert(grandparent != NULL);
 
@@ -203,12 +235,12 @@ static void rebalance_after_insertion(rb_tree *tree, rb_tree_node *node) {
 
     rb_tree_node *uncle = parent_is_right ? grandparent->left : grandparent->right;
 
-    if (uncle != NULL && uncle->color == RB_RED) {
-        parent->color = RB_BLACK;
+    if (is_red(uncle)) {
+        set_color(parent, RB_BLACK);
+        
+        set_color(uncle, RB_BLACK);
 
-        uncle->color = RB_BLACK;
-
-        grandparent->color = RB_RED;
+        set_color(grandparent, RB_RED);
 
         rebalance_after_insertion(tree, grandparent);
 
@@ -218,8 +250,8 @@ static void rebalance_after_insertion(rb_tree *tree, rb_tree_node *node) {
     const int node_is_right = parent->right == node;
 
     if (parent_is_right == node_is_right) {
-        parent->color = RB_BLACK;
-        grandparent->color = RB_RED;
+        set_color(parent, RB_BLACK);
+        set_color(grandparent, RB_RED);
 
         if (parent_is_right) {
             rotate_left(tree, grandparent);
@@ -229,8 +261,8 @@ static void rebalance_after_insertion(rb_tree *tree, rb_tree_node *node) {
         return;
     }
 
-    node->color = RB_BLACK;
-    grandparent->color = RB_RED;
+    set_color(node, RB_BLACK);
+    set_color(grandparent, RB_RED);
 
     if (node_is_right) {
         rotate_left(tree, parent);
@@ -241,17 +273,13 @@ static void rebalance_after_insertion(rb_tree *tree, rb_tree_node *node) {
     }
 }
 
-static int is_black(const rb_tree_node *node) {
-    return node == NULL || node->color == RB_BLACK;
-}
-
 static void rebalance_after_deletion(
     rb_tree *tree,
     rb_tree_node *node,
     rb_tree_node *parent
 ) {
-    if (node != NULL && node->color == RB_RED) {
-        node->color = RB_BLACK;
+    if (is_red(node)) {
+        set_color(node, RB_BLACK);
         return;
     }
 
@@ -261,57 +289,16 @@ static void rebalance_after_deletion(
 
     const int node_is_right = parent->right == node;
 
-    rb_tree_node* sibling = node_is_right
-                            ? parent->left
-                            : parent->right;
+    rb_tree_node *sibling = node_is_right
+                          ? parent->left
+                          : parent->right;
+
     assert(sibling != NULL);
 
-    rb_tree_node* near_child = node_is_right
-                            ? sibling->right
-                            : sibling->left;
-
-    rb_tree_node* far_child = node_is_right
-                            ? sibling->left
-                            : sibling->right;
-
-    if (sibling->color == RB_BLACK) {
-
-        if (is_black(near_child) && is_black(far_child)) {
-            sibling->color = RB_RED;
-            rebalance_after_deletion(tree, parent, parent->parent);
-            return;
-        }
-
-        if(!is_black(far_child)) {
-            sibling->color = parent->color;
-            parent->color = RB_BLACK;
-            far_child->color = RB_BLACK;
-
-            if(node_is_right) {
-                rotate_right(tree, parent);
-            } else {
-                rotate_left(tree, parent);
-            }
-            return;
-        }
-
-        if (is_black(far_child)) {
-            sibling->color = RB_RED;
-            near_child->color = RB_BLACK;
-
-            if(node_is_right) {
-                rotate_left(tree, sibling);
-            } else {
-                rotate_right(tree, sibling);
-            }
-            rebalance_after_deletion(tree, node, parent);
-            return;
-        }
-    }
-
-    if (sibling->color == RB_RED) {
-        sibling->color = RB_BLACK;
-        parent->color = RB_RED;
+    // Case 1: Red sibling
+    if (is_red(sibling)) {
+        set_color(sibling, RB_BLACK);
+        set_color(parent, RB_RED);
 
         if (node_is_right) {
             rotate_right(tree, parent);
@@ -321,6 +308,49 @@ static void rebalance_after_deletion(
 
         rebalance_after_deletion(tree, node, parent);
         return;
+    }
+
+    rb_tree_node *near_child = node_is_right
+                             ? sibling->right
+                             : sibling->left;
+
+    rb_tree_node *far_child = node_is_right
+                            ? sibling->left
+                            : sibling->right;
+
+    // Case 2: Black sibling with two black children
+    if (is_black(near_child) && is_black(far_child)) {
+        set_color(sibling, RB_RED);
+
+        rebalance_after_deletion(tree, parent, get_parent(parent));
+        return;
+    }
+
+    // Case 3: Black sibling with a red near child
+    // and a black far child
+    if (is_black(far_child)) {
+        set_color(sibling, RB_RED);
+        set_color(near_child, RB_BLACK);
+
+        if (node_is_right) {
+            rotate_left(tree, sibling);
+        } else {
+            rotate_right(tree, sibling);
+        }
+
+        rebalance_after_deletion(tree, node, parent);
+        return;
+    }
+
+    // Case 4: Black sibling with a red far child
+    set_color(sibling, get_color(parent));
+    set_color(parent, RB_BLACK);
+    set_color(far_child, RB_BLACK);
+
+    if (node_is_right) {
+        rotate_right(tree, parent);
+    } else {
+        rotate_left(tree, parent);
     }
 }
 
@@ -341,7 +371,7 @@ static size_t black_height(const rb_tree_node *node) {
         return 0;
     }
 
-    const size_t acc = node->color == RB_RED ? 0 : 1;
+    const size_t acc = get_color(node) == RB_RED ? 0 : 1;
 
     return acc + left_height;
 }
@@ -351,12 +381,8 @@ static int validate_red_nodes(const rb_tree_node *node) {
         return 1;
     }
 
-    if (node->color == RB_RED) {
-        if (node->left != NULL && node->left->color == RB_RED) {
-            return 0;
-        }
-
-        if (node->right != NULL && node->right->color == RB_RED) {
+    if (get_color(node) == RB_RED) {
+        if (!is_black(node->left) || !is_black(node->right)) {
             return 0;
         }
     }
@@ -369,7 +395,7 @@ static int validate_parent_pointers(const rb_tree_node *node, const rb_tree_node
         return 1;
     }
 
-    if (node->parent != expected_parent) {
+    if (get_parent(node) != expected_parent) {
         return 0;
     }
 
@@ -404,19 +430,6 @@ static size_t count_nodes(const rb_tree_node *node) {
     const size_t right = count_nodes(node->right);
 
     return 1 + left + right;
-}
-
-static int validate_node_colors(const rb_tree_node *node) {
-    if (node == NULL) {
-        return 1;
-    }
-
-    if (node->color != RB_RED && node->color != RB_BLACK) {
-        return 0;
-    }
-
-    return validate_node_colors(node->left) &&
-           validate_node_colors(node->right);
 }
 
 rb_tree *rb_tree_create(rb_compare_fn comparator) {
@@ -520,28 +533,31 @@ int rb_tree_delete(rb_tree *tree, const void *value) {
         deletion = successor;
     }
 
-    rb_tree_node *child = deletion->left != NULL
-                           ? deletion->left
-                           : deletion->right;
+    rb_tree_node *parent = get_parent(deletion);
 
-    if (deletion->parent == NULL) {
+    rb_tree_node *child = deletion->left != NULL
+                        ? deletion->left
+                        : deletion->right;
+
+    if (parent == NULL) {
         tree->root = child;
-    } else if (deletion->parent->left == deletion) {
-        deletion->parent->left = child;
+    } else if (parent->left == deletion) {
+        parent->left = child;
     } else {
-        deletion->parent->right = child;
+        parent->right = child;
     }
 
     if (child != NULL) {
-        child->parent = deletion->parent;
+        set_parent(child, parent);
     }
 
-    if(deletion->color == RB_BLACK) {
-        rebalance_after_deletion(tree, child, deletion->parent);
+    if (is_black(deletion)) {
+        rebalance_after_deletion(tree, child, parent);
     }
 
     free(deletion);
     tree->size--;
+
     return 1;
 }
 
@@ -559,17 +575,13 @@ rb_validation_result rb_tree_validate(const rb_tree *tree) {
         return tree->size == 0 ? RB_VALID : RB_SIZE_MISMATCH;
     }
 
-    if (root->color != RB_BLACK) {
+    if (get_color(root) != RB_BLACK) {
         return RB_INVALID_ROOT_COLOR;
     }
 
     // Check links before running the other recursive traversals.
     if (!validate_parent_pointers(root, NULL)) {
         return RB_INVALID_PARENT_POINTER;
-    }
-
-    if (!validate_node_colors(root)) {
-        return RB_INVALID_NODE_COLOR;
     }
 
     if (!validate_red_nodes(root)) {
@@ -603,8 +615,6 @@ const char *rb_tree_validation_message(rb_validation_result result) {
             return "Root must be black";
         case RB_INVALID_PARENT_POINTER:
             return "A parent pointer is incorrect";
-        case RB_INVALID_NODE_COLOR:
-            return "A node has an invalid color";
         case RB_RED_RED_VIOLATION:
             return "A red node has a red child";
         case RB_BLACK_HEIGHT_MISMATCH:
