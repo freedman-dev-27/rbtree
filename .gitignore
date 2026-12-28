@@ -4,12 +4,14 @@
 /rbtree
 /rbtree.exe
 
-# Object files
+# Build artifacts
+/build/
 *.o
 *.obj
+*.a
+*.dSYM/
 
 # Debugging symbols
-*.dSYM/
 *.pdb
 
 # Build directories

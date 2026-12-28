@@ -2,13 +2,13 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Debug C project",
+            "name": "Debug red-black tree tests",
             "type": "lldb",
             "request": "launch",
-            "program": "${workspaceFolder}/main",
+            "program": "${workspaceFolder}/build/debug/test_rb_tree",
             "args": [],
             "cwd": "${workspaceFolder}",
-            "preLaunchTask": "Build C project"
+            "preLaunchTask": "Build debug tests"
         }
     ]
 }
